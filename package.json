@@ -1,0 +1,16 @@
+{
+  "name": "herdr-core-ui",
+  "private": true,
+  "type": "module",
+  "description": "Build and test tools of herdr-core-UI; the program itself needs none of them",
+  "license": "MIT",
+  "scripts": {
+    "build": "./build.sh",
+    "check": "node tests/check.mjs",
+    "test:full": "node tests/full.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0",
+    "rolldown": "1.2.13"
+  }
+}

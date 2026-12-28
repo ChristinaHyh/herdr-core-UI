@@ -1,0 +1,20 @@
+# A systemd user service: ~/.config/systemd/user/samaritan.service (%h is your home folder).
+[Unit]
+Description=herdr-core-UI: a light web client for herdr-core (http://127.0.0.1:8623)
+After=network.target
+
+[Service]
+# where you cloned and built it
+ExecStart=%h/herdr-core-UI/samaritan
+# the folders of herdr-core and of the agents (claude, codex, opencode, agy)
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SAMARITAN_PORT=8623
+# the name shown on the page
+#Environment="SAMARITAN_NAME=herdr-core-UI"
+KillMode=mixed
+TimeoutStopSec=5
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
