@@ -92,13 +92,14 @@ async fn read(app: &Rc<App>, i: usize, why: Why) {
     pace.read_at = now;
     pace.failures = if matches!(got, Err(Fail::Failed(_))) { pace.failures + 1 } else { 0 };
     let next = match got {
-        Ok(None) => { pace.due_at = now + p.pace.0; None }
+        Ok(None) => { pace.due_at = now + p.pace.0; app.accounts.borrow_mut().remove(p.id); None }
         Ok(Some(r)) => {
             // read again once a window has started over
             let reset = r.windows.iter().filter_map(|w| epoch(w["resets_at"].as_str()?)).filter(|at| *at > now).min().map_or(u64::MAX, |at| at + 5_000);
             pace.due_at = (now + p.pace.0).min(reset);
+            match r.account { Some(a) => app.accounts.borrow_mut().insert(p.id, a), None => app.accounts.borrow_mut().remove(p.id) };
             let mut out = Map::new();
-            for (key, value) in [("id", json!(p.id)), ("key", json!(p.id)), ("account", json!(r.account.filter(|_| app.show_account))), ("plan", json!(r.plan)), ("windows", json!(r.windows)), ("problem", Value::Null), ("checked_at", json!(iso(now)))] { out.insert(key.into(), value); }
+            for (key, value) in [("id", json!(p.id)), ("key", json!(p.id)), ("plan", json!(r.plan)), ("windows", json!(r.windows)), ("problem", Value::Null), ("checked_at", json!(iso(now)))] { out.insert(key.into(), value); }
             if let Some(credits) = r.credits { out.insert("credits".into(), credits); }
             if let Some(resets) = r.resets { out.insert("resets".into(), resets); }
             Some(Value::Object(out))
@@ -111,7 +112,7 @@ async fn read(app: &Rc<App>, i: usize, why: Why) {
                 Fail::Failed(why) => { if pace.failures == 1 { crate::log(format!("usage: {}: {why}", p.id)) } pace.due_at = now + MINUTE * (1 << pace.failures.min(4)); "failed" }
             };
             // the last numbers stay, with what is wrong beside them
-            let mut old = slot.shown.borrow().clone().unwrap_or_else(|| json!({ "id": p.id, "key": p.id, "account": null, "plan": null, "windows": [], "checked_at": null }));
+            let mut old = slot.shown.borrow().clone().unwrap_or_else(|| json!({ "id": p.id, "key": p.id, "plan": null, "windows": [], "checked_at": null }));
             old["problem"] = problem.into();
             Some(old)
         }

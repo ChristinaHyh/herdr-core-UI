@@ -8,5 +8,5 @@ bun build.ts
 [ "${1:-}" = "--page" ] && exit 0
 PATH="$HOME/.cargo/bin:$PATH" cargo build --release --locked
 # a new file in its place: the running one is not disturbed
-cp target/release/samaritan samaritan.new && mv samaritan.new samaritan
+cp "${CARGO_TARGET_DIR:-target}/release/samaritan" samaritan.new && mv samaritan.new samaritan
 ls -l samaritan

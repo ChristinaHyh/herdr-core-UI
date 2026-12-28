@@ -69,8 +69,7 @@ ssh -L 8623:127.0.0.1:8623 you@server
 | `SAMARITAN_HOST` | `127.0.0.1` | 监听地址；修改前请先看“安全”一节 |
 | `SAMARITAN_HC` | `herdr-core` | hc 程序 |
 | `SAMARITAN_NAME` | `herdr-core-UI` | 网页上显示的名称 |
-| `SAMARITAN_SHOW_ACCOUNT` | 关闭 | 设为 `1` 时显示各套餐所属账号的邮箱 |
-| `SAMARITAN_OPENCODE_ACCOUNT` | | OpenCode 显示的账号；它的 API key 不包含账号信息，需手动填写（须同时设置 `SAMARITAN_SHOW_ACCOUNT=1`） |
+| `SAMARITAN_OPENCODE_ACCOUNT` | | OpenCode 显示的账号；它的 API key 不包含账号信息，需要手动填写 |
 
 与各 Agent 一样，程序也遵循 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 和 `XDG_DATA_HOME`。语言、主题、对话显示方式和界面名称在网页的 ⚙ 中设置，保存在浏览器里；在那里设置的名称优先于 `SAMARITAN_NAME`。想更换 logo，替换 `web/logo.svg` 后重新构建即可。
 
@@ -83,7 +82,7 @@ ssh -L 8623:127.0.0.1:8623 you@server
 - 各 Agent 的会话记录，用于显示对话；
 - Claude Code、Codex 和 OpenCode 的登录凭据，用于向各厂商自己的服务器查询套餐额度。凭据不会发往其他任何地方，不会被刷新，不会写入日志，也不会传给网页。Antigravity 的额度通过运行 `agy --print /usage` 获取。
 
-账号邮箱默认不会出现在网页和 API 中，除非设置 `SAMARITAN_SHOW_ACCOUNT=1`。
+账号邮箱默认隐藏。点击额度面板（侧栏底部）标题栏的眼睛图标后，每个套餐旁会显示该 Agent 在本机登录所用的邮箱。只有这样设置的页面才会收到邮箱；它不会出现在 HTTP API、日志或浏览器存储中。截图前请改回隐藏。
 
 查询额度所用的接口没有官方文档，随时可能失效。
 

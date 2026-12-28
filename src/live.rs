@@ -120,6 +120,7 @@ pub async fn serve(app: Rc<App>, socket: WebSocket) {
                     page.say(&json!({ "older": address, "from": from, "turns": turns }));
                 });
             }
+        } else if m["accounts"] == true { page.say(&json!({ "accounts": *app.accounts.borrow() }))
         } else if m["ping"].is_number() { page.say(&json!({ "pong": m["ping"] })) }
         else if let Some(view) = &view { let _ = view.tx.send(m); }
     }

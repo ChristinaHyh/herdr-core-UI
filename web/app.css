@@ -168,7 +168,8 @@
   .usage-chip.has-problem { opacity: .55; }
   .usage-popover { position: absolute; left: 12px; right: 12px; bottom: 50px; z-index: 40; display: flex; flex-direction: column; gap: 8px; max-height: calc(100dvh - 140px); overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px 12px; background: var(--bg-panel); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
   .usage-popover-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-dim); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  .usage-popover-head .upd { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+  .usage-acts { display: inline-flex; gap: 2px; }
+  .usage-popover-head .upd { display: block; margin-top: 2px; text-transform: none; letter-spacing: 0; font-weight: 400; }
   .usage-popover-head .icon-button.spin svg { animation: spin .8s steps(8) infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .usage-provider { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -314,7 +315,22 @@
   .cwd-pill svg { width: 12px; height: 12px; }
   .cwd-pill .note { margin-left: 8px; font-family: var(--font-ui); }
   .cwd-pill label { margin-left: 8px; display: inline-flex; gap: 4px; align-items: center; font-family: var(--font-ui); }
-  .cwd-pill input { width: 52px; height: 18px; background: transparent; border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 4px; color: var(--text-dim); outline: none; font: var(--fs-2xs) var(--font-mono); }
+  /* a number with its own arrows, in place of the browser's: shown while pointed at or typed in */
+  .stepper { display: inline-flex; align-items: stretch; height: 20px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-sm, 5px); transition: border-color .12s; }
+  .stepper:hover { border-color: var(--text-dim); }
+  .stepper:focus-within { border-color: var(--accent); }
+  .stepper input { width: 38px; padding: 0 2px 0 6px; background: transparent; border: 0; color: var(--text-dim); outline: none; font: var(--fs-2xs) var(--font-mono); appearance: textfield; -moz-appearance: textfield; }
+  .stepper:hover input, .stepper input:focus { color: var(--text); }
+  .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+  .steps { display: flex; flex-direction: column; width: 16px; flex: none; opacity: 0; transition: opacity .12s; }
+  .stepper:hover .steps, .stepper:focus-within .steps { opacity: 1; }
+  .steps button { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text-dim); cursor: pointer; }
+  .steps button + button { border-top: 1px solid var(--border); }
+  .steps button:hover { background: var(--bg-hover); color: var(--text-strong); }
+  .steps button:active { background: var(--accent); color: var(--bg-panel); }
+  .steps button:disabled { opacity: .35; background: transparent; color: var(--text-dim); cursor: default; }
+  .steps svg { width: 9px; height: 9px; stroke-width: 2.5; }
+  @media (hover: none) { .steps { display: none; } }
 
   /* ---- status bar ---- */
   .statusbar { display: flex; align-items: center; gap: 14px; height: 28px; padding: 0 12px; border-top: 1px solid var(--border); background: var(--bg-panel); color: var(--text-dim); font-size: var(--fs-xs); flex: none; white-space: nowrap; overflow: hidden; }

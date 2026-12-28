@@ -69,8 +69,7 @@ and open <http://127.0.0.1:8623> there. Keep the port number the same on both si
 | `SAMARITAN_HOST` | `127.0.0.1` | address to listen on; see Security first |
 | `SAMARITAN_HC` | `herdr-core` | the hc program |
 | `SAMARITAN_NAME` | `herdr-core-UI` | the name shown on the page |
-| `SAMARITAN_SHOW_ACCOUNT` | off | `1` shows the e-mail address of each plan's account |
-| `SAMARITAN_OPENCODE_ACCOUNT` | | the account to show for OpenCode, whose API key does not say whose it is (needs `SAMARITAN_SHOW_ACCOUNT=1`) |
+| `SAMARITAN_OPENCODE_ACCOUNT` | | the account to show for OpenCode, whose API key does not say whose it is |
 
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_DATA_HOME` are respected, as the agents themselves do. Language, theme, what the chat shows and the name are set on the page (⚙) and kept in the browser; a name set there goes before `SAMARITAN_NAME`. To change the logo, replace `web/logo.svg` and build again.
 
@@ -81,9 +80,9 @@ and open <http://127.0.0.1:8623> there. Keep the port number the same on both si
 What it reads on your computer, never changing it:
 
 - the agents' session records, for the chat;
-- the sign-ins of Claude Code, Codex and OpenCode, to ask each maker's own server for your plan limits. They are sent nowhere else, never refreshed, never logged and never given to the page. For Antigravity it runs `agy --print /usage`.
+- the sign-ins of Claude Code, Codex and OpenCode, to ask each maker's own server for your plan limits. They are sent nowhere else, never refreshed, and never logged or given to the page. For Antigravity it runs `agy --print /usage`.
 
-Account e-mail addresses are left out of the page and the API unless `SAMARITAN_SHOW_ACCOUNT=1`.
+Account e-mail addresses are hidden. The eye at the top of the limits panel (sidebar footer) shows, beside each plan, the address that agent is signed in with on this computer. Only a page set so receives them; they are never in the HTTP API, the log, or the browser's storage. Hide them again before taking a screenshot.
 
 The addresses used for plan limits are not documented by their makers and may stop working at any time.
 

@@ -34,6 +34,8 @@ const S = {
   /** each terminal's screen as text, as last sent (some before they are opened) */
   screens: new Map(), notes: new Map(),
   brief: store.get("brief", "off") === "on",
+  /** whose each plan is ({ claude: "…" }): asked for only while they are to be shown, and never stored */
+  accounts: {}, showAccounts: store.get("accounts", "off") === "on",
 };
 const FILTERS = ["all", "working", "blocked", "idle", "done", "finished"];
 const STATUS_KEYS = ["working", "idle", "done", "blocked", "error", "shell", "finished"];
@@ -241,6 +243,7 @@ function onMessage(m) {
   if (m.event === "state") { S.state = m.data; onState(); keepState(); }
   else if (m.event === "build") onBuild(m.data);
   else if (m.event === "usage") onUsage(m.data);
+  else if (m.accounts) { if (S.showAccounts) { S.accounts = m.accounts; renderUsage(); } }
   else if (m.screen) onScreen(m);
   else if (m.older) onOlder(m);
   else if (link && m.n === link.n) {
@@ -267,7 +270,8 @@ async function onBuild(build) {
   navigator.serviceWorker.addEventListener("controllerchange", ready, { once: true });
   worker.update().catch(() => {});
 }
-function onUsage(d) { S.usage = d.usage; S.usageError = d.error; S.usageAt = Date.now(); renderUsage(); keepState(); }
+function askAccounts() { if (S.showAccounts) tell({ accounts: true }); }
+function onUsage(d) { askAccounts(); S.usage = d.usage; S.usageError = d.error; S.usageAt = Date.now(); renderUsage(); keepState(); }
 setInterval(renderAges, 10_000);
 setInterval(renderUsage, 30_000);
 
@@ -971,11 +975,12 @@ function renderUsage() {
     const high = w && w.used_percent >= HIGH_PERCENT;
     return `<span class="usage-chip${high ? " is-high" : ""}${p.problem ? " has-problem" : ""}">${mark(PROVIDER_MARK[p.id], PROVIDER_NAME[p.id])}<span class="usage-chip-value">${w ? pct(left(w)) : "—"}</span><span class="usage-chip-bar" style="--fill:${w ? left(w) : 0}%"></span></span>`;
   }).join("") || `<span class="usage-chip-value">${esc(T("usage.title"))}</span>`;
-  $("usage-strip").title = list.map((p) => { const w = glanceWindow(p); return `${PROVIDER_NAME[p.id] ?? p.id}${p.account ? " · " + p.account : ""} · ${w ? `${windowLabel(w)} ${T("usage.left", { p: pct(left(w)) })}` : "—"}`; }).join("\n") || T("usage.title");
+  $("usage-strip").title = list.map((p) => { const w = glanceWindow(p); return `${PROVIDER_NAME[p.id] ?? p.id}${S.accounts[p.id] ? " · " + S.accounts[p.id] : ""} · ${w ? `${windowLabel(w)} ${T("usage.left", { p: pct(left(w)) })}` : "—"}`; }).join("\n") || T("usage.title");
   if (!$("usage-pop").hidden) renderUsagePopover();
   renderAgentUsage();
 }
 function renderUsagePopover() {
+  renderEye();
   const now = Date.now();
   const problem = (p) => (["expired", "rate_limited", "failed", "locked"].includes(p.problem) ? T("u." + p.problem, { name: PROVIDER_NAME[p.id] ?? p.id }) : null);
   let html = providers().map((p) => {
@@ -991,7 +996,7 @@ function renderUsagePopover() {
     const resets = p.resets ? `<div class="usage-row"><span class="usage-row-label">${esc(T("u.resets"))}</span>${exp ? `<span class="usage-row-reset">${esc(T("u.expires", { t: exp }))}</span>` : ""}<span class="usage-row-value">${esc(T("u.resetsLeft", { n: p.resets.available }))}</span></div>` : "";
     const note = problem(p);
     return `<section class="usage-provider"><header class="usage-provider-head">${mark(PROVIDER_MARK[p.id], PROVIDER_NAME[p.id])}<span class="usage-provider-name">${esc(PROVIDER_NAME[p.id] ?? p.id)}</span>`
-      + `${p.plan ? `<span class="usage-plan">${esc(p.plan)}</span>` : ""}${p.account ? `<span class="usage-account" title="${esc(p.account)}">${esc(p.account)}</span>` : ""}</header>`
+      + `${p.plan ? `<span class="usage-plan">${esc(p.plan)}</span>` : ""}${S.accounts[p.id] ? `<span class="usage-account" title="${esc(S.accounts[p.id])}">${esc(S.accounts[p.id])}</span>` : ""}</header>`
       + (p.recorded ? `<p class="usage-note">${esc(T("u.recorded", { by: p.recorded.by }) + (p.recorded.stale ? T("u.stale") : ""))}</p>` : "")
       + (note ? `<p class="usage-note${p.problem === "expired" || p.problem === "failed" ? " is-problem" : ""}">${esc(note)}</p>` : "")
       + rows + credits + resets + (!p.windows.length && !credits && !resets && !note ? `<p class="usage-note">${esc(T("u.noLimits"))}</p>` : "") + `</section>`;
@@ -1004,7 +1009,7 @@ function renderUsagePopover() {
   if (checked.length) {
     const serverNow = S.usage.server_time ? Date.parse(S.usage.server_time) : S.usageAt;
     const ms = serverNow - Math.max(...checked) + (now - S.usageAt);
-    $("q-upd").textContent = "· " + (ms < 60_000 ? T("usage.updNow") : T("usage.upd", { a: age(ms) }));
+    $("q-upd").textContent = ms < 60_000 ? T("usage.updNow") : T("usage.upd", { a: age(ms) });
   } else $("q-upd").textContent = "";
 }
 /** the plan this agent spends, beside the send button: what is left of its glance window */
@@ -1024,6 +1029,16 @@ function openUsage(on) {
   $("usage-pop").hidden = !on; $("usage-strip").setAttribute("aria-expanded", String(on));
   if (on) { $("settings-pop").hidden = true; renderUsagePopover(); if (!S.usage) refreshUsage(); }
 }
+/** the eye: open while the addresses are shown */
+function renderEye() {
+  const b = $("q-accounts"), label = T(S.showAccounts ? "usage.hideAccounts" : "usage.showAccounts");
+  b.title = label; b.setAttribute("aria-label", label); b.setAttribute("aria-pressed", String(S.showAccounts));
+  b.querySelector("use").setAttribute("href", S.showAccounts ? "#i-eye" : "#i-eyeoff");
+}
+$("q-accounts").onclick = (e) => {
+  e.stopPropagation(); S.showAccounts = !S.showAccounts; store.set("accounts", S.showAccounts ? "on" : "off");
+  S.accounts = {}; askAccounts(); renderUsage();
+};
 async function refreshUsage() {
   if (S.usageBusy) return; S.usageBusy = true; $("q-refresh").classList.add("spin");
   try {
@@ -1162,8 +1177,17 @@ $("send").onclick = async () => {
   }
   setTimeout(() => { if (S.sending.get(t.address) === mine) S.sending.delete(t.address); renderSending(); grow(); }, wait);
 };
-$("lines").value = S.lines;
-$("lines").onchange = () => { S.lines = Math.min(2000, Math.max(0, Number($("lines").value) || 0)); $("lines").value = S.lines; store.set("lines", S.lines); syncLink(); };
+const linesInput = $("lines"), steps = [...document.querySelectorAll(".steps button")];
+let linesTimer = 0;
+function setLines(n, wait = 0) {
+  S.lines = Math.min(2000, Math.max(0, Math.round(n) || 0)); linesInput.value = S.lines; store.set("lines", S.lines);
+  for (const b of steps) b.disabled = b.dataset.step > 0 ? S.lines >= 2000 : S.lines <= 0;
+  // several clicks in a row ask for the screen once
+  clearTimeout(linesTimer); linesTimer = setTimeout(syncLink, wait);
+}
+linesInput.onchange = () => setLines(Number(linesInput.value), 400);
+for (const b of steps) b.onclick = (e) => { e.preventDefault(); const d = +b.dataset.step; setLines(d > 0 ? Math.floor(S.lines / 100) * 100 + 100 : Math.ceil(S.lines / 100) * 100 - 100, 400); };
+linesInput.value = S.lines; for (const b of steps) b.disabled = b.dataset.step > 0 ? S.lines >= 2000 : S.lines <= 0;
 
 // ---- new agent ----
 function openDialog() {

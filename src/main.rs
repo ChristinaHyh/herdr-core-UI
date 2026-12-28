@@ -10,8 +10,7 @@
 //!   browser     <->  GET /api/live (live.rs: one WebSocket: state, limits, the terminal shown)
 //!
 //! Settings: SAMARITAN_PORT (8623), SAMARITAN_HOST (127.0.0.1), SAMARITAN_HC (the hc binary), SAMARITAN_NAME (what
-//! the page is called, herdr-core-UI), SAMARITAN_SHOW_ACCOUNT (1: say which account each plan is of),
-//! SAMARITAN_OPENCODE_ACCOUNT (that account for OpenCode, whose key does not tell),
+//! the page is called, herdr-core-UI), SAMARITAN_OPENCODE_ACCOUNT (the account of OpenCode, whose key does not tell),
 //! and what the agents themselves go by: CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
 mod agents; mod core; mod hc; mod live; mod sources; mod usage; mod web;
 
@@ -33,7 +32,7 @@ pub fn log(text: impl std::fmt::Display) { println!("{text}") }
 pub struct App {
     pub bin: String,
     /** what the page is called */ name: String,
-    /** whether a plan names its account: an e-mail address, so only when asked for */ pub show_account: bool,
+    /** whose each plan is: e-mail addresses, so told only to a page set to show them (live.rs), never by the API or the log */ pub accounts: RefCell<HashMap<&'static str, String>>,
     pub pages: RefCell<Vec<Rc<live::Page>>>,
     pub usage: usage::Usage,
     calls: RefCell<Option<Rc<Line>>>,
@@ -285,7 +284,7 @@ fn main() {
     let (reader, asked) = std::sync::mpsc::channel::<Box<dyn FnOnce(&mut sources::Reader) + Send>>();
     std::thread::spawn(move || { let mut reader = sources::Reader::new(); while let Ok(ask) = asked.recv() { ask(&mut reader) } });
     let app = App {
-        bin: setting("HC", "herdr-core"), name: setting("NAME", "herdr-core-UI"), show_account: setting("SHOW_ACCOUNT", "") == "1", pages: Default::default(), usage: Default::default(), calls: Default::default(), streams: Default::default(), terminals: Default::default(),
+        bin: setting("HC", "herdr-core"), name: setting("NAME", "herdr-core-UI"), accounts: Default::default(), pages: Default::default(), usage: Default::default(), calls: Default::default(), streams: Default::default(), terminals: Default::default(),
         status: Default::default(), error: Default::default(), last_state: Default::default(), catalog: Default::default(), due: Cell::new(false), refreshing: Mutex::new(()), reader,
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("no runtime");
