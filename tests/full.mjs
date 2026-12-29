@@ -34,7 +34,7 @@ try {
   await q.keyboard.type("read -s x", { delay: 20 }); await sl(600); await q.keyboard.press("Enter"); await sl(600); await q.keyboard.type("secret", { delay: 20 });
   is("a password is not drawn", await q.evaluate(() => !document.querySelector(".xterm-echo:not([hidden])")?.innerText.includes("secret"))); await sl(900); await q.keyboard.press("Enter"); await sl(500);
   await go(cl, "term"); await sl(2500); await q.keyboard.type("hello 世界", { delay: 25 }); await sl(1500); { const s = await text(cl), ok = s.includes("hello 世界"); is("Claude Code's prompt takes the text", ok, ok ? "" : "\n" + s.trim().split("\n").slice(-15).join("\n")); } for (let i = 0; i < 8; i++) await q.keyboard.press("Backspace"); await sl(900);
-  await go(sh, "chat"); await sl(1200); await q.locator("#send-text").fill("echo sent-$((5*5))"); await q.keyboard.press("Enter"); await sl(60);
+  await go(sh, "chat"); await sl(1200); await q.locator("#send-text").fill("echo sent-$((5*5))"); await q.locator("#send").click(); await sl(60);
   is("sending: shown at once", (await q.locator("#sending").isVisible()) && (await q.locator("#send-text").inputValue()) === ""); await sl(9000);
   is("sending: arrived, bubble gone", (await text(sh)).includes("sent-25") && !(await q.locator("#sending").isVisible()));
 } catch (e) { is("ran to the end", false, e.stack); }

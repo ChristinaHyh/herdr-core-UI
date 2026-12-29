@@ -10,9 +10,10 @@
 //!   browser     <->  GET /api/live (live.rs: one WebSocket: state, limits, the terminal shown)
 //!
 //! Settings: SAMARITAN_PORT (8623), SAMARITAN_HOST (127.0.0.1), SAMARITAN_HC (the hc binary), SAMARITAN_NAME (what
+//! SAMARITAN_SEND_KEY (what sends a message: enter, shift or ctrl, the last two with Enter),
 //! the page is called, herdr-core-UI), SAMARITAN_OPENCODE_ACCOUNT (the account of OpenCode, whose key does not tell),
 //! and what the agents themselves go by: CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
-mod agents; mod core; mod hc; mod live; mod sources; mod usage; mod web;
+mod agents; mod core; mod hc; mod live; mod queue; mod sources; mod usage; mod web;
 
 use hc::{HcError, Line};
 use serde_json::{json, Map, Value};
@@ -30,12 +31,15 @@ pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, 
 pub fn log(text: impl std::fmt::Display) { println!("{text}") }
 
 pub struct App {
+    /// what sends a message unless a browser picked another: enter, shift or ctrl (with Enter)
+    send_key: String,
     pub bin: String,
     /** what the page is called */ name: String,
     /** whose each plan is: e-mail addresses, so told only to a page set to show them (live.rs), never by the API or the log */ pub accounts: RefCell<HashMap<&'static str, String>>,
     pub pages: RefCell<Vec<Rc<live::Page>>>,
     pub usage: usage::Usage,
     calls: RefCell<Option<Rc<Line>>>,
+    /** messages that wait for an agent (queue.rs) */ queue: queue::Queue,
     streams: RefCell<Option<Rc<core::Core>>>,
     terminals: RefCell<Vec<Value>>,
     status: RefCell<Value>,
@@ -80,7 +84,7 @@ impl App {
         let mut catalog = self.catalog.borrow_mut();
         if catalog.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) { *catalog = Some((std::time::Instant::now(), agents::catalog())) }
         let error = self.error.borrow().clone();
-        json!({ "ok": error.is_none(), "error": error, "name": self.name, "core": *self.status.borrow(), "terminals": terminals, "catalog": catalog.as_ref().unwrap().1 }).as_object().unwrap().clone()
+        json!({ "ok": error.is_none(), "error": error, "name": self.name, "send_key": self.send_key, "queues": self.queue.json(), "core": *self.status.borrow(), "terminals": terminals, "catalog": catalog.as_ref().unwrap().1 }).as_object().unwrap().clone()
     }
     fn state_now(&self) -> Value { let mut state = self.state(); state.insert("time".into(), now_ms().into()); Value::Object(state) }
     pub fn tell(&self, event: &str, data: Value) { let m = json!({ "event": event, "data": data }); for page in self.pages.borrow().iter() { page.say(&m) } }
@@ -105,7 +109,7 @@ impl App {
                         if let Some(agent) = agents::of(t) { usage::schedule(self, usage::Why::Spent, Some(agent.id), Duration::from_secs(4)) }
                     }
                 }
-                *self.terminals.borrow_mut() = next; *self.status.borrow_mut() = status; *self.error.borrow_mut() = None;
+                self.queue.only(&next); *self.terminals.borrow_mut() = next; *self.status.borrow_mut() = status; *self.error.borrow_mut() = None;
             }
             (Err(error), _) | (_, Err(error)) => *self.error.borrow_mut() = Some(error.message),
         }
@@ -228,10 +232,10 @@ async fn api(app: &Rc<App>, asked: web::Asked) -> Result<Value, Refused> {
     }
 }
 
-async fn act(app: &App, t: &str, action: &str, body: &Value) -> Result<Value, Refused> {
+async fn act(app: &Rc<App>, t: &str, action: &str, body: &Value) -> Result<Value, Refused> {
     let secs = Duration::from_secs;
     Ok(match action {
-        "interrupt" => app.hc("terminal.interrupt", json!({ "terminal": t, "timeout": body["timeout"].as_f64().map_or(json!(10), |n| json!(n)) }), secs(25)).await?,
+        "interrupt" => { app.queue.stopped(t); app.hc("terminal.interrupt", json!({ "terminal": t, "timeout": body["timeout"].as_f64().map_or(json!(10), |n| json!(n)) }), secs(25)).await? }
         "kill" => app.hc("terminal.kill", json!({ "terminal": t }), CALL).await?,
         "rm" => app.hc("terminal.rm", json!({ "terminal": t }), CALL).await?,
         "keep" => app.hc("terminal.keep", json!({ "terminal": t, "keep": body["keep"] == true }), CALL).await?,
@@ -243,7 +247,20 @@ async fn act(app: &App, t: &str, action: &str, body: &Value) -> Result<Value, Re
             }
             app.hc("terminal.label", json!({ "terminal": t, "labels": labels }), CALL).await?
         }
-        "send" => app.hc("terminal.send", json!({ "terminal": t, "text": text_of(&body["text"], "text", 16_384)?, "force": body["force"] == true }), secs(35)).await?,
+        "send" => {
+            let params = json!({ "terminal": t, "text": text_of(&body["text"], "text", 16_384)?, "force": body["force"] == true });
+            app.queue.direct(t);
+            let result = app.hc("terminal.send", params, secs(35)).await;
+            app.queue.direct_done(t, result.as_ref().ok()); result?
+        }
+        "queue" => {
+            let (op, id) = (body["op"].as_str().unwrap_or(""), body["id"].as_u64().unwrap_or(0));
+            if op == "now" { return Ok(queue::send(app, t, id).await?) }
+            // (just started, the list may not be here yet)
+            if !app.terminals.borrow().is_empty() && app.terminal(t).is_none() { return Err(refuse(404, "not_found", "no such terminal")) }
+            let text = if matches!(op, "add" | "edit") { text_of(&body["text"], "text", 16_384)? } else { "" };
+            app.queue.ask(t, op, id, text, body["on"] == true).map_err(invalid)?; Value::Null
+        }
         "keys" => {
             let keys: Vec<&str> = body["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             if keys.is_empty() { return Err(invalid("keys must name at least one key")) }
@@ -256,6 +273,8 @@ async fn act(app: &App, t: &str, action: &str, body: &Value) -> Result<Value, Re
 /// Starts a program in a new terminal: its command resolved on this side (the core's PATH may be shorter than the user's).
 async fn run(app: &Rc<App>, body: &Value) -> Result<Value, Refused> {
     let mut argv: Vec<String> = body["argv"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|a| !a.trim().is_empty()).map(str::to_owned).collect();
+    // a terminal alone: the user's own shell
+    if body["shell"] == true { argv = vec![env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())] }
     let Some(first) = argv.first_mut() else { return Err(invalid("argv is required")) };
     if let Some(path) = which(first) { *first = path }
     let given = |name: &str| body[name].as_str().map(str::trim).filter(|s| !s.is_empty());
@@ -284,7 +303,7 @@ fn main() {
     let (reader, asked) = std::sync::mpsc::channel::<Box<dyn FnOnce(&mut sources::Reader) + Send>>();
     std::thread::spawn(move || { let mut reader = sources::Reader::new(); while let Ok(ask) = asked.recv() { ask(&mut reader) } });
     let app = App {
-        bin: setting("HC", "herdr-core"), name: setting("NAME", "herdr-core-UI"), accounts: Default::default(), pages: Default::default(), usage: Default::default(), calls: Default::default(), streams: Default::default(), terminals: Default::default(),
+        bin: setting("HC", "herdr-core"), send_key: setting("SEND_KEY", "enter"), queue: queue::Queue::open(port), name: setting("NAME", "herdr-core-UI"), accounts: Default::default(), pages: Default::default(), usage: Default::default(), calls: Default::default(), streams: Default::default(), terminals: Default::default(),
         status: Default::default(), error: Default::default(), last_state: Default::default(), catalog: Default::default(), due: Cell::new(false), refreshing: Mutex::new(()), reader,
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("no runtime");
@@ -294,6 +313,7 @@ fn main() {
         let server = web::start(&host, port, jobs).await;
         log(format!("samaritan {} on http://{host}:{port} (hc: {} -> {})", web::BUILD, app.bin, which(&app.bin).unwrap_or_else(|| "not on PATH".into())));
         spawn_local(app.clone().follow());
+        spawn_local(queue::run(app.clone()));
         let (mut resync, mut limits) = (tokio::time::interval(RESYNC), tokio::time::interval(Duration::from_secs(60)));
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("no signals");
         tokio::pin!(server);

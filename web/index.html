@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#181818">
 <title>herdr-core-UI</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
@@ -96,6 +96,7 @@
         <div><h4 data-i18n="set.theme"></h4><div class="opt-grid" id="theme-opts"></div></div>
         <div><h4 data-i18n="set.chat"></h4><div class="opt-grid two" id="chat-opts"></div></div>
         <div><h4 data-i18n="set.name"></h4><input class="name-input" id="name-input" maxlength="40" autocomplete="off" spellcheck="false"></div>
+        <div><h4 data-i18n="set.keys"></h4><div class="opt-grid three" id="key-opts"></div><p class="opt-note" id="key-note"></p></div>
         <div><h4 data-i18n="set.lang"></h4><div class="opt-grid three" id="lang-opts"></div></div>
       </div>
     </div>
@@ -146,6 +147,10 @@
             <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
             <button data-key="up">↑</button><button data-key="down">↓</button><button data-key="enter">Enter</button><button data-key="esc">Esc</button>
           </div>
+          <section class="queue" id="queue" hidden>
+            <header><b id="queue-count"></b><span id="queue-note"></span><button type="button" id="queue-pause"></button></header>
+            <ol id="queue-items"></ol>
+          </section>
           <div class="box">
             <textarea id="send-text" rows="1" spellcheck="false"></textarea>
             <div class="box-row">
@@ -154,7 +159,7 @@
               <span class="model-chip" id="model-chip" hidden><span class="mn" id="model-name"></span><span class="me" id="model-effort"></span></span>
               <span class="agent-usage" id="agent-usage" hidden></span>
               <button class="stop-btn" id="stop" data-i18n-title="compose.stop" hidden><svg class="i"><use href="#i-stop"/></svg></button>
-              <button class="send-btn" id="send" data-i18n-title="compose.send" disabled><svg class="i"><use href="#i-send"/></svg></button>
+              <button class="send-btn" id="send" disabled><svg class="i"><use href="#i-send"/></svg></button>
             </div>
           </div>
           <div class="cwd-pill"><svg class="i"><use href="#i-folder"/></svg><span id="d-cwd"></span><label data-i18n-title="compose.historyTip"><span data-i18n="compose.history"></span> <span class="stepper"><input id="lines" type="number" min="0" max="2000" step="100"><span class="steps"><button type="button" tabindex="-1" data-step="1" data-i18n-title="compose.more"><svg class="i"><use href="#i-chevup"/></svg></button><button type="button" tabindex="-1" data-step="-1" data-i18n-title="compose.less"><svg class="i"><use href="#i-chev"/></svg></button></span></span></label><span class="note" id="snap-note"></span></div>
@@ -187,7 +192,7 @@
     <div class="field" id="f-cmd-field" hidden><label for="f-cmd" data-i18n="new.cmd"></label><input id="f-cmd" data-i18n-ph="new.cmdPh" spellcheck="false"></div>
     <div class="field"><label for="f-cwd" data-i18n="new.dir"></label><input id="f-cwd" list="cwds" placeholder="/home/you/project" spellcheck="false" required><datalist id="cwds"></datalist></div>
     <div class="field"><label for="f-name" data-i18n="new.name"></label><input id="f-name" data-i18n-ph="new.namePh" maxlength="80" spellcheck="false"></div>
-    <div class="field"><label for="f-msg" data-i18n="new.msg"></label><textarea id="f-msg" data-i18n-ph="new.msgPh"></textarea></div>
+    <div class="field" id="f-msg-field"><label for="f-msg" data-i18n="new.msg"></label><textarea id="f-msg" data-i18n-ph="new.msgPh"></textarea></div>
     <div class="dlg-foot"><button type="button" class="btn ghost" id="dlg-cancel" data-i18n="cancel"></button><button type="submit" class="btn primary" id="dlg-ok" data-i18n="new.start"></button></div>
   </form>
 </dialog>

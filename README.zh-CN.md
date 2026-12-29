@@ -18,6 +18,7 @@
 - **终端视图**：真正的终端（xterm.js），支持输入法、粘贴、颜色和鼠标。
 - **套餐额度**：显示 Claude、Codex、Antigravity 和 OpenCode Go 套餐的剩余额度。
 - **操作**：发送、停止、回答等待确认的提示、重命名、保留、终止、移除、新建 Agent。
+- **消息排队**：Agent 忙碌时发送的消息会排在输入框上方，可以修改、删除或立即发送；每轮发出一条，关闭网页后也会继续。队列保存在 `~/.local/state/samaritan/`，仅自己可读。
 - **界面**：支持中文、English、Español；有浅色、深色和护眼主题；适配窄屏。
 
 ## 环境要求
@@ -69,9 +70,10 @@ ssh -L 8623:127.0.0.1:8623 you@server
 | `SAMARITAN_HOST` | `127.0.0.1` | 监听地址；修改前请先看“安全”一节 |
 | `SAMARITAN_HC` | `herdr-core` | hc 程序 |
 | `SAMARITAN_NAME` | `herdr-core-UI` | 网页上显示的名称 |
+| `SAMARITAN_SEND_KEY` | `enter` | 发送消息的按键：`enter`、`shift`（Shift+Enter）或 `ctrl`（Ctrl/⌘+Enter）；后两种情况下 Enter 换行 |
 | `SAMARITAN_OPENCODE_ACCOUNT` | | OpenCode 显示的账号；它的 API key 不包含账号信息，需要手动填写 |
 
-与各 Agent 一样，程序也遵循 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 和 `XDG_DATA_HOME`。语言、主题、对话显示方式和界面名称在网页的 ⚙ 中设置，保存在浏览器里；在那里设置的名称优先于 `SAMARITAN_NAME`。想更换 logo，替换 `web/logo.svg` 后重新构建即可。
+与各 Agent 一样，程序也遵循 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 和 `XDG_DATA_HOME`。语言、主题、对话显示方式、发送按键和界面名称在网页的 ⚙ 中设置，保存在浏览器里；在那里设置的名称优先于 `SAMARITAN_NAME`。想更换 logo，替换 `web/logo.svg` 后重新构建即可。
 
 ## 安全
 
@@ -99,6 +101,7 @@ ssh -L 8623:127.0.0.1:8623 you@server
 | `src/hc.rs`、`src/core.rs` | 与 herdr-core 的连接：调用、事件、终端数据流 |
 | `src/live.rs` | 网页使用的 WebSocket |
 | `src/sources.rs` | 各 Agent 的会话记录：轮次、回答、模型 |
+| `src/queue.rs` | 等待 Agent 空闲的排队消息 |
 | `src/usage.rs` | 套餐额度 |
 | `src/agents.rs` | 已支持的 Agent |
 | `web/chat.js` | 解析各 Agent 的屏幕，与会话记录合并，渲染对话 |
@@ -114,6 +117,8 @@ ssh -L 8623:127.0.0.1:8623 you@server
 ./build.sh                               # 网页和程序
 ./build.sh --page                        # 只构建网页，输出到 dist/
 cargo test --release                     # 单元测试，需要先构建一次
+node tests/parse.mjs                     # 只测试屏幕解析：不需要浏览器和服务器
+node tests/queue.mjs                     # 在独立的 hc 会话中用模拟 Agent 测试消息排队
 bunx playwright-core install chromium    # 只需一次，供下面两个测试使用
 node tests/check.mjs [文件夹]            # 只查看；指定一个已有的文件夹时，会在其中保存截图
 node tests/full.mjs                      # 在模拟的慢速网络下输入并发送

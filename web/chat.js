@@ -89,11 +89,15 @@
    */
   function claude(lines) {
     const m = machine();
-    let inBox = false, box = null, composer = false;
+    let inBox = false, box = null, composer = false, survey = false;
+    const lastPrompt = lines.findLastIndex((l, i) => /^[>❯]\s+\S/.test(l) && !isLongRule((lines[i - 1] ?? "").trim())); // the composer is no prompt
     lines.forEach((raw, i) => {
       if (composer) return;
-      const indent = leading(raw), t = raw.trim().replace(NBSP, " ");
-      if (!t) { m.blank(); return; }
+      let indent = leading(raw), t = raw.trim().replace(NBSP, " ");
+      if (!t) { survey = false; m.blank(); return; }
+      if (survey || (survey = isSurvey(t, i, lines))) { m.skip(); return; }
+      // a running tool's `●` blinks: without it the line is still the tool's, not more of what stands above
+      if (indent === 2 && !inBox && !(lines[i - 1] ?? "").trim() && isDotless(t, i, lines, m.current?.type, i > lastPrompt)) { indent = 0; t = "● " + t; }
       if (inBox) {
         if (/^╰/.test(t)) { inBox = false; m.skip(); return; }
         const inner = t.replace(/^│/, "").replace(/│$/, "").trim().replace(/^>\s?/, "");
@@ -114,7 +118,7 @@
       if (m.current && m.current.type === "recap" && indent >= 2 && !/^⎿/.test(t)) { m.current.lines.push({ indent: 0, text: t }); return; }
       if (/^● /.test(t)) {
         const rest = t.slice(2).trim();
-        if (isClaudeTool(rest, i, lines)) { m.open("tool").lines.push({ indent: 0, text: rest }); return; }
+        if (CLAUDE_COUNT.test(rest) || isClaudeTool(rest, i, lines)) { m.open("tool").lines.push({ indent: 0, text: rest }); return; }
         m.open("assistant").lines.push({ indent: 0, text: rest });
         return;
       }
@@ -125,9 +129,25 @@
     });
     return finish(m.blocks);
   }
+  /** `● How is Claude doing this session? (optional)` over `1: Bad … 0: Dismiss`: the TUI asks, the model did not say it */
+  function isSurvey(t, i, lines) {
+    if (!/^(● )?[A-Z].*\?/.test(t)) return false;
+    for (let k = 1; k <= 3; k++) { const l = (lines[i + k] ?? "").trim(); if (!l) return false; if (/^(1: .*)?0: Dismiss$/.test(l)) return true; }
+    return false;
+  }
+  /** a tool's line while its blinking `●` is off; only the last turn has running tools */
+  function isDotless(t, i, lines, above, running) {
+    if (CLAUDE_COUNT.test(t)) return true;
+    if (!running) return false;
+    if (/^\S.* \(MCP\)(\(|$)/.test(t)) return true;
+    return CLAUDE_CALL.test(t) && (above !== "assistant" || isClaudeTool(t, i, lines));
+  }
+  const CLAUDE_CALL = /^[A-Z][A-Za-z]*( [A-Z][a-z]+)?\(/;
+  /** `Read 1 file (ctrl+o to expand)`, `Searching for 2 patterns…`: several calls told as one */
+  const CLAUDE_COUNT = /^[A-Z][a-z]+\b.*(\(ctrl\+o to expand\)|\d+ [a-z ]+…)$/;
   /** `● Name(…)` whose call closes on this line or within the next few. */
   function isClaudeTool(rest, i, lines) {
-    if (!/^[A-Z][A-Za-z]*\(/.test(rest)) return false;
+    if (!CLAUDE_CALL.test(rest)) return false;
     if (/\)\s*$/.test(rest)) return true;
     for (let k = 1; k <= 8; k++) { const l = lines[i + k]; if (!l || !l.trim()) break; if (/\)\s*$/.test(l)) return true; }
     return false;
@@ -163,15 +183,20 @@
   }
 
   /** Antigravity: `> prompt`; messages indented 2; `● Ran …`, `○ Thought…` tools; long `────` rules frame the input. */
-  function antigravity(lines) {
-    const m = machine();
-    let skip = 0;
-    for (const raw of lines) {
+  function antigravity(all) {
+    const m = machine(), lines = all.slice(0, antigravityInput(all));
+    let skip = 0, hang = 0; // hang: the column the text after `⎿` stands in, while its output goes on
+    for (const [i, raw] of lines.entries()) {
       const indent = leading(raw), t = raw.trim();
       if (!t) { m.blank(); continue; }
+      // the further lines of an output (`/upgrade` prints an address there) are no answer
+      if (hang && indent >= hang && m.current?.type === "tool") { m.current.lines.push({ indent: 0, text: t }); continue; }
+      hang = /^⎿/.test(t) ? indent + /^⎿\s*/.exec(t)[0].length : 0;
       if (/^[▄▀]{2,}/.test(t) || /^Antigravity CLI/.test(t)) { skip = /^Antigravity CLI/.test(t) ? 3 : 0; m.skip(); continue; }
       if (skip > 0) { skip--; m.skip(); continue; }
       if (isLongRule(t) || /^\? for shortcuts/.test(t) || t === ">") { m.skip(); continue; }
+      // a notice of the program's own (a new model, a tip): `┃` lines down to `┃ esc to dismiss`
+      if (/^┃/.test(t)) { let k = i; while (/^\s*┃/.test(lines[k + 1] ?? "")) k++; if (/esc to dismiss$/.test(lines[k].trim())) { m.skip(); continue; } }
       if (/^> /.test(t)) { m.open("user").lines.push({ indent: 0, text: t.replace(/^>\s?/, "") }); continue; }
       if (m.current && m.current.type === "user" && indent >= 2 && !/^[⎿└│]/.test(t)) { m.current.lines.push({ indent: 0, text: t }); continue; }
       // `│` at a message's indent is a quote in the message (tool output hangs from `⎿`)
@@ -189,9 +214,22 @@
     return finish(m.blocks);
   }
 
+  /**
+   * Where Antigravity's input begins: the last two rules, equally wide, with `>` right under the first. What stands in it
+   * is a hint or a draft, not a prompt that was sent, and below it is only the program's own footer.
+   */
+  function antigravityInput(lines) {
+    const rule = (l) => isLongRule(l.trim()), end = lines.findLastIndex(rule);
+    if (end < 1) return lines.length;
+    const top = lines.slice(0, end).findLastIndex(rule);
+    if (top < 0 || !/^>/.test(lines[top + 1]) || lines[top].trim().length !== lines[end].trim().length) return lines.length;
+    if (lines.slice(top + 1, end).some((l) => /^\s*[○●▸⎿]/.test(l)) || lines.slice(end + 1).filter((l) => l.trim()).length > 8) return lines.length;
+    return top;
+  }
+
   /** OpenCode: `┃  prompt`; messages indented 5; `+ 2 commands, 1 edit` tool summaries; `Build · …` status. */
-  function opencode(lines) {
-    const m = machine();
+  function opencode(all) {
+    const m = machine(), lines = all.slice(0, opencodeInput(all));
     let composer = false;
     for (const raw0 of lines) {
       const raw = stripRightPanel(raw0), indent = leading(raw), t = raw.trim();
@@ -212,6 +250,17 @@
       m.add("assistant", { indent: Math.max(0, indent - 5), text: t });
     }
     return finish(m.blocks);
+  }
+  /**
+   * Where OpenCode's input begins: the `┃` lines that end in `╹▀▀▀`, a hint or a draft and no prompt that was sent.
+   * Before the first prompt it stands in the middle of the screen, under the program's name: nothing there is a message.
+   */
+  function opencodeInput(lines) {
+    const end = lines.findLastIndex((l) => /^\s*╹[▀─]/.test(l)); if (end < 0) return lines.length;
+    let top = end; while (top > 0 && /^\s*┃/.test(lines[top - 1])) top--;
+    const above = lines.slice(0, top);
+    if (!above.some((l) => /^\s*┃/.test(l)) && (leading(lines[end]) > 8 || above.some((l) => /█▀▀█ █▀▀█ █▀▀█/.test(l)))) return 0;
+    return top;
   }
   /** OpenCode draws a panel (session title, context use) at the right of its first rows: text that starts past column 120. */
   function stripRightPanel(raw) {
@@ -378,7 +427,7 @@
     while (k < L.length) { if (isTableRule(L[k].text)) { k++; continue; } if (!isRow(L[k])) break; rows.push(cells(L[k])); k++; }
     if (!rows.length) return null;
     const head = rows.length > 1 ? rows[0] : rows[0].map(() => "");
-    const body = rows.length > 1 ? rows.slice(1) : rows[0];
+    const body = rows.length > 1 ? rows.slice(1) : [rows[0]];
     return { next: k, text: `| ${head.join(" | ")} |\n| ${head.map(() => "---").join(" | ")} |\n${body.map((row) => `| ${row.join(" | ")} |`).join("\n")}` };
   }
 

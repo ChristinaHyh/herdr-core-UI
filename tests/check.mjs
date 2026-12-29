@@ -39,7 +39,7 @@ try {
     if (o.length) bad("too wide:", what, o.join(", "));
   };
   let looks = 0;
-  for (const width of [1920, 1500, 1100, 800, 420]) for (const theme of ["light", "dark", "eye"]) for (const lang of ["zh", "en", "es"]) for (const side of ["open", "mini"]) {
+  for (const width of [1920, 1500, 1100, 800, 360]) for (const theme of ["light", "dark", "eye"]) for (const lang of ["zh", "en", "es"]) for (const side of ["open", "mini"]) {
     await q.setViewportSize({ width, height: 900 });
     const ok = await q.evaluate(([theme, lang, side]) => {
       // each click draws the buttons again: look every one up when it is its turn

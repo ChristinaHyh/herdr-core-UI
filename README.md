@@ -18,6 +18,7 @@ One Rust program of about 10 MB with the page inside it, using around 20 MB of m
 - **Terminal view**: the real terminal (xterm.js) with IME, paste, colours and mouse.
 - **Plan limits**: what is left of your Claude, Codex, Antigravity and OpenCode Go plans.
 - **Actions**: send, stop, answer a blocked prompt, rename, keep, kill, remove, start a new agent.
+- **Message queue**: what you send while the agent is busy waits above the field, where it can be edited, deleted or sent now, and goes out one message a turn, also with the page closed. It is kept in `~/.local/state/samaritan/`, readable by you only.
 - **Interface** in English, 中文 and Español; light, dark and eye-care themes; works on narrow screens.
 
 ## Requirements
@@ -69,9 +70,10 @@ and open <http://127.0.0.1:8623> there. Keep the port number the same on both si
 | `SAMARITAN_HOST` | `127.0.0.1` | address to listen on; see Security first |
 | `SAMARITAN_HC` | `herdr-core` | the hc program |
 | `SAMARITAN_NAME` | `herdr-core-UI` | the name shown on the page |
+| `SAMARITAN_SEND_KEY` | `enter` | what sends a message: `enter`, `shift` (Shift+Enter) or `ctrl` (Ctrl/⌘+Enter); with the last two Enter starts a new line |
 | `SAMARITAN_OPENCODE_ACCOUNT` | | the account to show for OpenCode, whose API key does not say whose it is |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_DATA_HOME` are respected, as the agents themselves do. Language, theme, what the chat shows and the name are set on the page (⚙) and kept in the browser; a name set there goes before `SAMARITAN_NAME`. To change the logo, replace `web/logo.svg` and build again.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_DATA_HOME` are respected, as the agents themselves do. Language, theme, what the chat shows, the key that sends and the name are set on the page (⚙) and kept in the browser; a name set there goes before `SAMARITAN_NAME`. To change the logo, replace `web/logo.svg` and build again.
 
 ## Security
 
@@ -99,6 +101,7 @@ browser ── one WebSocket (compressed) ── samaritan ── herdr-core con
 | `src/hc.rs`, `src/core.rs` | the connection to herdr-core: calls, events, terminal streams |
 | `src/live.rs` | the page's WebSocket |
 | `src/sources.rs` | the agents' session records: turns, answers, models |
+| `src/queue.rs` | the messages that wait for a busy agent |
 | `src/usage.rs` | plan limits |
 | `src/agents.rs` | the known agents |
 | `web/chat.js` | reads each agent's screen, joins it with the record, draws the chat |
@@ -114,6 +117,8 @@ The record says which turns there were; the screen says what is going on now. `c
 ./build.sh                               # page and program
 ./build.sh --page                        # the page alone, into dist/
 cargo test --release                     # after a build: unit tests
+node tests/parse.mjs                     # the screen parser alone: no browser, no server
+node tests/queue.mjs                     # the message queue, in an hc session of its own with a stand-in agent
 bunx playwright-core install chromium    # once, for the two tests below
 node tests/check.mjs [folder]            # looks only; with an existing folder, saves pictures there
 node tests/full.mjs                      # types and sends through a simulated slow link

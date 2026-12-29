@@ -118,19 +118,103 @@ async function post(url, body) {
 }
 const termUrl = (action, address = S.selected) => `/api/terminal/${encodeURIComponent(address)}/${action}`;
 
-// ---- a tooltip drawn in the page's style, for elements carrying data-tip ----
+// ---- a tooltip drawn as the panels are, for elements carrying data-tip (its title), data-tip-sub, data-tip-meta ----
 (function tooltips() {
-  const tip = $("tip"); let at = null;
+  const tip = $("tip"); let at = null, timer = 0;
+  const hide = () => { clearTimeout(timer); at = null; tip.classList.remove("show"); };
+  const show = (el) => {
+    if (!el.isConnected) return;
+    const { tip: title, tipSub: sub, tipMeta: meta } = el.dataset;
+    tip.innerHTML = (title ? `<b>${esc(title)}</b>` : "") + (sub ? `<span class="sub">${esc(sub)}</span>` : "") + (meta ? `<span class="meta">${esc(meta)}</span>` : "");
+    // beside the element: at its right, or at its left where the window ends
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, left = r.right + 10 + w > innerWidth - 8;
+    tip.style.left = `${left ? Math.max(8, r.left - 10 - w) : r.right + 10}px`;
+    tip.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2))}px`;
+    tip.classList.toggle("left", left); tip.classList.add("show");
+  };
   document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
     const el = e.target.closest?.("[data-tip]");
-    if (el === at) return; at = el;
-    if (!el) { tip.classList.remove("show"); return; }
-    tip.innerHTML = `<b>${esc(el.dataset.tip)}</b>${el.dataset.tipSub ? `<span>${esc(el.dataset.tipSub)}</span>` : ""}`;
-    const r = el.getBoundingClientRect();
-    tip.style.left = `${r.right + 10}px`; tip.style.top = `${Math.max(8, r.top + r.height / 2 - tip.offsetHeight / 2)}px`;
-    tip.classList.add("show");
+    if (el === at) return;
+    if (!el) { hide(); return; }
+    // the first waits a moment, so that passing over the list shows nothing; the next ones follow at once
+    clearTimeout(timer); at = el;
+    if (tip.classList.contains("show")) show(el); else timer = setTimeout(() => show(el), 250);
   });
-  document.addEventListener("scroll", () => { at = null; tip.classList.remove("show"); }, true);
+  document.addEventListener("pointerdown", () => { const el = at; hide(); at = el; }, true);
+  document.addEventListener("scroll", hide, true);
+  document.documentElement.addEventListener("pointerleave", hide);
+})();
+
+// ---- typing on a tablet or phone ----
+/** no field here is a login: password managers and the browser's own filling are told so */
+function noLogin(root) {
+  for (const el of root.querySelectorAll("textarea, input:not([type=checkbox])"))
+    for (const [k, v] of [["autocomplete", "off"], ["data-1p-ignore", "true"], ["data-lpignore", "true"], ["data-bwignore", "true"], ["data-form-type", "other"], ["data-protonpass-ignore", "true"]]) el.setAttribute(k, v);
+}
+noLogin(document);
+/**
+ * Chrome on iPad and iPhone listens on the document for what is done in any field, and puts a bar of passwords, cards
+ * and addresses above the keyboard as soon as it hears of one; no attribute turns that off (its source:
+ * components/autofill/ios/form_util/resources/form_handlers.ts). So those events end at the window, before the
+ * document, and the field's own listeners are called from there. A listener for one of them on a field must be set
+ * with addEventListener, not `oninput =`. A `select` opens no keyboard and is left alone.
+ */
+const IPAD = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+(function quietFields() {
+  if (!IPAD && !/iPhone|iPod/.test(navigator.userAgent)) return;
+  const KINDS = ["focus", "blur", "change", "input", "keyup"], heard = new WeakMap();
+  for (const proto of [HTMLInputElement.prototype, HTMLTextAreaElement.prototype]) {
+    const add = proto.addEventListener, remove = proto.removeEventListener;
+    proto.addEventListener = function (kind, fn, opts) {
+      if (!KINDS.includes(kind) || !fn) return add.call(this, kind, fn, opts);
+      if (!heard.has(this)) heard.set(this, []);
+      const list = heard.get(this);
+      if (!list.some((x) => x.kind === kind && x.fn === fn)) list.push({ kind, fn, once: !!opts?.once });
+    };
+    proto.removeEventListener = function (kind, fn, opts) {
+      if (!KINDS.includes(kind)) return remove.call(this, kind, fn, opts);
+      const list = heard.get(this) ?? [], i = list.findIndex((x) => x.kind === kind && x.fn === fn);
+      if (i >= 0) list.splice(i, 1);
+    };
+  }
+  for (const kind of KINDS) window.addEventListener(kind, (e) => {
+    const el = e.target;
+    if (!(el instanceof Element) || el.matches("select") || !el.closest("input, textarea, form")) return;
+    e.stopImmediatePropagation();
+    for (const x of [...(heard.get(el) ?? [])]) if (x.kind === kind) {
+      if (x.once) el.removeEventListener(kind, x.fn);
+      try { typeof x.fn === "function" ? x.fn.call(el, e) : x.fn.handleEvent(e); } catch (err) { console.error(err); }
+    }
+  }, true);
+})();
+/**
+ * iPadOS lays its keyboard, or with a hardware keyboard a bar of shortcuts and passwords, over the page and does not
+ * make the page smaller. So the page takes the height that is left; and where a bar is there that the browser does
+ * not tell of, the composer goes up by the bar's height.
+ */
+(function keyboards() {
+  const vv = window.visualViewport, app = document.querySelector(".app");
+  if (!vv || !navigator.maxTouchPoints) return;
+  const BAR = 64;
+  let timer = 0;
+  const fit = () => {
+    if (vv.scale > 1.05) return;
+    const at = document.activeElement, full = document.documentElement.clientHeight, lost = Math.round(full - vv.height);
+    const typing = !!at?.matches("textarea, input:not([type=checkbox])"), hidden = typing && lost > 20;
+    const height = hidden ? `${Math.round(vv.height)}px` : "", bar = IPAD && at === $("send-text") && !hidden ? `${BAR}px` : "";
+    if (app.style.height === height && app.style.paddingBottom === bar) return;
+    const view = $("viewport"), end = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    app.style.height = height; app.style.paddingBottom = bar;
+    // Safari had moved the page up to show the field
+    if (hidden) window.scrollTo(0, 0);
+    if (end) view.scrollTop = view.scrollHeight;
+  };
+  // the keyboard needs a moment to come up: until then it is not known whether there is one
+  const soon = (ms) => { clearTimeout(timer); timer = setTimeout(fit, ms); };
+  vv.addEventListener("resize", () => soon(60));
+  document.addEventListener("focusin", () => soon(450));
+  document.addEventListener("focusout", () => soon(150));
 })();
 
 // ---- theme and language: a settings popover in the sidebar's footer ----
@@ -147,10 +231,18 @@ function applyTheme() {
   for (const x of xterms.values()) x.term.options.theme = xtermTheme();
   document.querySelector('meta[name="theme-color"]').content = THEME_COLOR[theme];
 }
+/** what sends a message: the one picked in this browser, else the server's (SAMARITAN_SEND_KEY) */
+const APPLE = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+const SEND_KEYS = { enter: "Enter", shift: "Shift+Enter", ctrl: APPLE ? "⌘+Enter" : "Ctrl+Enter" };
+const sendKey = () => [store.get("sendKey", ""), S.state?.send_key].find((k) => Object.hasOwn(SEND_KEYS, k)) ?? "enter";
+const sends = (e) => ({ enter: !e.shiftKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey })[sendKey()];
+function renderSendKey() { const label = T(queues(current()) ? "compose.queue" : "compose.send", { key: SEND_KEYS[sendKey()] }); if ($("send").title !== label) { $("send").title = label; $("send").setAttribute("aria-label", label); } }
 function renderSettings() {
   const pick = document.documentElement.dataset.pick || "auto";
   $("theme-opts").innerHTML = THEMES.map((id) => `<button class="opt${pick === id ? " on" : ""}" data-theme-pick="${id}"><span class="sw ${id}"></span>${esc(T("theme." + id))}</button>`).join("");
   $("chat-opts").innerHTML = [[false, "chat.full"], [true, "chat.brief"]].map(([on, key]) => `<button class="opt${S.brief === on ? " on" : ""}" data-brief="${on ? "on" : "off"}">${esc(T(key))}</button>`).join("");
+  $("key-opts").innerHTML = Object.entries(SEND_KEYS).map(([id, label]) => `<button class="opt${sendKey() === id ? " on" : ""}" data-send-key="${id}">${esc(label)}</button>`).join("");
+  $("key-note").textContent = T(sendKey() === "enter" ? "keys.enter" : "keys.other");
   $("lang-opts").innerHTML = [["zh", "CN", "中文"], ["en", "EN", "English"], ["es", "ES", "Español"]]
     .map(([id, code, name]) => `<button class="opt${window.i18n.lang === id ? " on" : ""}" data-lang="${id}"><span class="code">${code}</span>${name}</button>`).join("");
 }
@@ -171,6 +263,8 @@ $("settings-pop").addEventListener("click", (e) => {
   if (th) { document.documentElement.dataset.pick = th.dataset.themePick; store.set("theme", th.dataset.themePick); applyTheme(); renderSettings(); return; }
   const brief = e.target.closest("[data-brief]");
   if (brief) { S.brief = brief.dataset.brief === "on"; store.set("brief", brief.dataset.brief); renderSettings(); draw(); return; }
+  const key = e.target.closest("[data-send-key]");
+  if (key) { store.set("sendKey", key.dataset.sendKey); renderSettings(); renderSendKey(); return; }
   const lang = e.target.closest("[data-lang]");
   if (lang && lang.dataset.lang !== window.i18n.lang) { window.i18n.setLang(lang.dataset.lang); relabel(); }
 });
@@ -180,7 +274,7 @@ applyTheme();
 /** every word on the page again, in the language just picked */
 function relabel() {
   window.i18n.applyI18n();
-  renderSide(); renderSettings(); renderChips(); S.listHtml = ""; S.miniHtml = ""; renderList(); renderConn(); renderUsage(); renderHead(); showNote();
+  renderSide(); renderSettings(); renderSendKey(); renderChips(); S.listHtml = ""; S.miniHtml = ""; renderList(); renderConn(); renderUsage(); renderHead(); showNote();
   window.hcChat.reset(); S.turnsHtml = ""; if (S.text != null) draw(); else renderTurns();
 }
 
@@ -240,7 +334,12 @@ function unpacker(ws) {
 }
 function onMessage(m) {
   if (m.pong) { rtt = performance.now() - m.pong; return; }
-  if (m.event === "state") { S.state = m.data; onState(); keepState(); }
+  if (m.event === "state") {
+    const was = current()?.state; S.state = m.data;
+    // its program was killed, here or on another device: its panel closes. One that ended by itself stays to be read
+    const t = current(); if (was === "live" && t?.state === "finished" && t.reason === "killed") select(null);
+    onState(); keepState();
+  }
   else if (m.event === "build") onBuild(m.data);
   else if (m.event === "usage") onUsage(m.data);
   else if (m.accounts) { if (S.showAccounts) { S.accounts = m.accounts; renderUsage(); } }
@@ -260,7 +359,7 @@ async function onBuild(build) {
   if (build === window.BUILD || sessionStorage.getItem("samaritan.renewed") === build) return;
   const worker = await navigator.serviceWorker?.getRegistration().catch(() => null);
   const renew = () => {
-    if ($("send-text").value || [...S.drafts.values()].some(Boolean) || !(document.hidden || performance.now() < 20_000)) return false;
+    if (editing || $("send-text").value || [...S.drafts.values()].some(Boolean) || !(document.hidden || performance.now() < 20_000)) return false;
     sessionStorage.setItem("samaritan.renewed", build);
     if (S.selected) sessionStorage.setItem("samaritan.place", JSON.stringify({ address: S.selected, view: S.view.get(S.selected) }));
     location.reload(); return true;
@@ -277,7 +376,7 @@ setInterval(renderUsage, 30_000);
 
 function sigOf(t) { return t ? `${t.address}|${t.turn}|${t.status?.state}|${t.status_ms}|${t.state}` : ""; }
 function onState() {
-  renderName(); renderConn(); renderChips(); renderList();
+  renderName(); renderSendKey(); renderConn(); renderChips(); renderList();
   if (S.selected && !S.state.terminals.some((t) => t.address === S.selected)) select(null);
   renderHead();
   // the selected agent moved (a new turn, a new status): read its screen now rather than at the next beat
@@ -300,10 +399,9 @@ const ATTENTION = { blocked: 0, error: 0, working: 1, idle: 2, done: 3, shell: 4
 function rowHtml(t) {
   const st = stateOf(t), prog = t.status?.progress;
   const since = st === "finished" ? t.finished_ms : (t.status_ms ?? t.created_ms);
-  const tip = [nameOf(t), stripMd(t.status?.msg), `${t.address} · ${cwdOf(t)}`].filter(Boolean).join("\n");
   const blocked = st === "blocked" || st === "error";
   const sub = blocked ? `${blockKind(t.status?.kind) ?? status(st)}${t.status?.msg ? ": " + stripMd(t.status.msg) : ""}` : "";
-  return `<button class="row${S.selected === t.address ? " on" : ""}${st === "finished" ? " finished" : ""}" data-address="${esc(t.address)}" title="${esc(tip)}">`
+  return `<button class="row${S.selected === t.address ? " on" : ""}${st === "finished" ? " finished" : ""}" data-address="${esc(t.address)}" data-tip="${esc(nameOf(t))}" data-tip-sub="${esc(stripMd(t.status?.msg).slice(0, 600))}" data-tip-meta="${esc(`${t.address} · ${shortPath(cwdOf(t))}`)}">`
     + `<span class="l1"><span class="t">${esc(nameOf(t))}</span><span class="f">· ${esc(folderName(cwdOf(t)))}</span>`
     + `${prog != null && (st === "working" || blocked) ? `<span class="a">${esc(prog)}%</span>` : ""}${since ? `<span class="a" data-since="${esc(since)}"></span>` : ""}<i class="dot ${esc(st)}"></i></span>`
     + (sub ? `<span class="s blocked">${esc(sub.slice(0, 160))}</span>` : "") + `</button>`;
@@ -374,7 +472,7 @@ function renderConn() {
 function renderChips() {
   const all = S.state?.terminals ?? [];
   const count = (f) => all.filter((t) => { const st = stateOf(t); if (f === "finished") return st === "finished"; if (st === "finished") return false; if (f === "all") return true; if (f === "blocked") return st === "blocked" || st === "error"; return st === f; }).length;
-  const html = FILTERS.filter((id) => id !== "finished" || count("finished")).map((id) => `<button class="chip${S.filter === id ? " on" : ""}" data-filter="${id}">${esc(T("f." + id))}<b>${count(id)}</b></button>`).join("");
+  const html = FILTERS.map((id) => `<button class="chip ${id}${S.filter === id ? " on" : ""}${count(id) ? "" : " none"}" data-filter="${id}" aria-pressed="${S.filter === id}"><span>${esc(T("f." + id))}</span><b>${count(id)}</b></button>`).join("");
   if ($("chips").innerHTML !== html) $("chips").innerHTML = html;
 }
 function renderAges() { const now = Date.now(); for (const el of document.querySelectorAll("[data-since]")) el.textContent = age(now - Number(el.dataset.since)); }
@@ -425,13 +523,13 @@ function renderHead() {
   $("chat").hidden = viewOf(t) !== "chat"; $("term").hidden = viewOf(t) !== "term" || typing;
   $("d-cwd").textContent = shortPath(cwdOf(t)); $("d-cwd").title = cwdOf(t);
   // composer
-  $("send-text").disabled = !live; $("send-text").placeholder = live ? T("compose.ph", { name: t.agent?.name ?? T("st.shell") }) : T("compose.ended");
+  $("send-text").disabled = !live; $("send-text").placeholder = live ? T(queues(t) ? "compose.phQueue" : "compose.ph", { name: t.agent?.name ?? T("st.shell") }) : T("compose.ended");
   $("send").disabled = !live || !$("send-text").value.trim();
   $("stop").hidden = !(live && (st === "working" || st === "blocked"));
   const blocked = live && st === "blocked";
   $("blocked").hidden = !blocked;
   if (blocked) $("blocked-msg").textContent = `${blockKind(t.status?.kind) ?? status("blocked")}${t.status?.msg ? ": " + stripMd(t.status.msg) : ""}`;
-  renderAgentUsage(); renderModel();
+  renderAgentUsage(); renderModel(); renderSendKey(); renderQueue();
   // menu
   $("m-keep").lastElementChild.textContent = T("menu.keep", { v: T(t.keep ? "on" : "off") }); $("m-keep").disabled = !live;
   $("m-kill").disabled = !live; $("m-rm").disabled = live;
@@ -623,7 +721,7 @@ function xtermOf(address) {
     minimumContrastRatio: 4.5 });
   const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit);
   term.loadAddon(new window.UnicodeGraphemesAddon.UnicodeGraphemesAddon());
-  term.open(box);
+  term.open(box); noLogin(box);
   x = { term, fit, box, drawn: false }; xterms.set(address, x);
   // Ctrl+V is the browser's paste (xterm would send ^V), and Ctrl+C copies while something is selected
   term.attachCustomKeyEventHandler((e) => {
@@ -875,18 +973,28 @@ function turnMeta(turn, i, last) {
   if (last && t && stateOf(t) === "working") return { text: T("turns.live"), live: true };
   return { text: [says ? T("turns.replies", { n: says }) : "", tools ? T("turns.tools", { n: tools }) : ""].filter(Boolean).join(" · ") || "—", live: false };
 }
+/** `/model`, `/login`, `! ls`: a command to the program, which the agent did not answer. One it did (`/review`) is a turn. */
+const isCommand = (turn) => /^(\/[a-z][\w:-]*(\s|$)|! )/i.test(turn.user ?? "") && !(turn.ghost?.n ?? turn.items.some((x) => x.kind === "assistant"));
+/** marks the turn the chat is at; at a command, which is not listed, the one before it */
+function markTurn() {
+  let on = null;
+  for (const b of $("turns").querySelectorAll(".turn-item")) { b.classList.remove("on"); if (Number(b.dataset.go) <= S.activeTurn) on = b; }
+  on?.classList.add("on"); return on;
+}
 function renderTurns() {
   const t = current();
-  let html;
+  let html, n = 0;
+  const listed = S.turns.filter((turn) => !isCommand(turn));
   if (!t) html = `<div class="turns-empty">${esc(T("turns.pick"))}</div>`;
-  else if (!S.turns.length) html = `<div class="turns-empty">${esc(T("turns.none"))}</div>`;
+  else if (!listed.length) html = `<div class="turns-empty">${esc(T("turns.none"))}</div>`;
   else html = S.turns.map((turn, i) => {
-    const m = turnMeta(turn, i, i === S.turns.length - 1);
+    if (isCommand(turn)) return "";
+    const m = turnMeta(turn, i, i === S.turns.length - 1); n++;
     const p = turn.user ? stripMd(turn.user).slice(0, 200) : T("turns.earlier");
-    return `<button class="turn-item${turn.user ? "" : " nouser"}${m.live ? " live" : ""}" data-go="${i}" title="${esc(turn.user ?? "")}"><span class="n">${i + 1}</span><span class="p">${esc(p)}</span><span class="m">${esc(m.text)}</span></button>`;
+    return `<button class="turn-item${turn.user ? "" : " nouser"}${m.live ? " live" : ""}" data-go="${i}"${turn.user ? ` data-tip="" data-tip-sub="${esc(turn.user.replace(/\*\*|`+/g, "").slice(0, 600))}"` : ""}><span class="n">${n}</span><span class="p">${esc(p)}</span><span class="m">${esc(m.text)}</span></button>`;
   }).join("");
-  $("turn-count").textContent = S.turns.length ? T("turns.count", { n: S.turns.filter((x) => x.user).length }) : "";
-  if (html !== S.turnsHtml) { S.turnsHtml = html; $("turns").innerHTML = html; $("turns").querySelector(`[data-go="${S.activeTurn}"]`)?.classList.add("on"); }
+  $("turn-count").textContent = listed.length ? T("turns.count", { n: listed.filter((x) => x.user).length }) : "";
+  if (html !== S.turnsHtml) { S.turnsHtml = html; $("turns").innerHTML = html; markTurn(); }
 }
 /** which turn the chat is reading: the last one whose top has passed the top of the view */
 function spy() {
@@ -897,8 +1005,7 @@ function spy() {
   if (vp.scrollHeight - vp.scrollTop - vp.clientHeight < 4 && els.length) active = Number(els[els.length - 1].dataset.turn);
   if (active === S.activeTurn) return;
   S.activeTurn = active;
-  for (const b of $("turns").querySelectorAll(".turn-item")) b.classList.toggle("on", Number(b.dataset.go) === active);
-  $("turns").querySelector(".turn-item.on")?.scrollIntoView({ block: "nearest" });
+  markTurn()?.scrollIntoView({ block: "nearest" });
 }
 $("turns").addEventListener("click", (e) => {
   const b = e.target.closest("[data-go]"); const t = current(); if (!b || !t) return;
@@ -975,7 +1082,7 @@ function renderUsage() {
     const high = w && w.used_percent >= HIGH_PERCENT;
     return `<span class="usage-chip${high ? " is-high" : ""}${p.problem ? " has-problem" : ""}">${mark(PROVIDER_MARK[p.id], PROVIDER_NAME[p.id])}<span class="usage-chip-value">${w ? pct(left(w)) : "—"}</span><span class="usage-chip-bar" style="--fill:${w ? left(w) : 0}%"></span></span>`;
   }).join("") || `<span class="usage-chip-value">${esc(T("usage.title"))}</span>`;
-  $("usage-strip").title = list.map((p) => { const w = glanceWindow(p); return `${PROVIDER_NAME[p.id] ?? p.id}${S.accounts[p.id] ? " · " + S.accounts[p.id] : ""} · ${w ? `${windowLabel(w)} ${T("usage.left", { p: pct(left(w)) })}` : "—"}`; }).join("\n") || T("usage.title");
+  $("usage-strip").ariaLabel = list.map((p) => { const w = glanceWindow(p); return `${PROVIDER_NAME[p.id] ?? p.id}${S.accounts[p.id] ? " · " + S.accounts[p.id] : ""} · ${w ? `${windowLabel(w)} ${T("usage.left", { p: pct(left(w)) })}` : "—"}`; }).join("\n") || T("usage.title");
   if (!$("usage-pop").hidden) renderUsagePopover();
   renderAgentUsage();
 }
@@ -1141,14 +1248,14 @@ $("m-rm").onclick = () => { closeMenu(); act(() => post(termUrl("rm")), T("t.rem
 
 // ---- composer ----
 const ta = $("send-text");
-function grow() { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight) + "px"; const t = current(); $("send").disabled = !t || t.state !== "live" || !ta.value.trim() || S.sending.has(t.address); }
+function grow() { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight) + "px"; const t = current(); $("send").disabled = !t || t.state !== "live" || !ta.value.trim(); }
 
 const DRAFT_MAX = 4000;
 /** an agent that says it is at its prompt: one that reports nothing yet may be showing a start-up menu */
 const takesDraft = (t) => !!t?.agent && t.state === "live" && ["idle", "working", "done"].includes(t.status?.state);
 const chars = (() => { const seg = new Intl.Segmenter(); return (s) => [...seg.segment(s)].map((x) => x.segment); })();
 ta.addEventListener("input", grow);
-ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $("send").click(); } });
+ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && sends(e) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $("send").click(); } });
 const bare = (text) => (text ?? "").replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 40) || (text ?? "").trim();
 /** how many turns of the chat have this prompt */
 const timesSaid = (text) => S.turns.filter((x) => bare(x.user) === bare(text)).length;
@@ -1160,8 +1267,10 @@ function renderSending() {
   if (m && !there) $("sending").firstElementChild.textContent = m.text;
 }
 $("send").onclick = async () => {
-  const text = ta.value.trim(), t = current(); if (!text || !t || S.sending.has(t.address)) return;
-  const force = $("send-force").checked, mine = { text, said: timesSaid(text) };
+  const text = ta.value.trim(), t = current(); if (!text || !t) return;
+  const force = $("send-force").checked;
+  if (queues(t) && !(force && !S.sending.has(t.address))) { enqueue(t.address, text); return; }
+  const mine = { text, said: timesSaid(text) };
   // hc answers only once the agent has taken the message, some seconds later: the page does not wait for that
   S.sending.set(t.address, mine); S.drafts.delete(t.address); ta.value = ""; $("send-force").checked = false; grow();
   S.stick = true; renderSending(); $("viewport").scrollTop = $("viewport").scrollHeight;
@@ -1177,6 +1286,73 @@ $("send").onclick = async () => {
   }
   setTimeout(() => { if (S.sending.get(t.address) === mine) S.sending.delete(t.address); renderSending(); grow(); }, wait);
 };
+// ---- messages that wait until the agent is free: the server keeps them and sends them (queue.rs) ----
+const queueOf = (t) => (t && S.state?.queues?.[t.address]) || null;
+/** whether what is sent now waits: the agent works or asks, a message is on its way, or others wait already */
+function queues(t) {
+  if (!t?.agent || t.state !== "live") return false;
+  const q = queueOf(t);
+  return ["working", "blocked"].includes(stateOf(t)) || S.sending.has(t.address) || (!!q && !q.paused);
+}
+const askQueue = (address, body) => post(termUrl("queue", address), body);
+async function enqueue(address, text) {
+  S.drafts.delete(address); ta.value = ""; grow();
+  try { await askQueue(address, { op: "add", text }); }
+  catch (e) { if (S.selected === address && !ta.value.trim()) { ta.value = text; grow(); } else S.drafts.set(address, text); toast(e.message, true); }
+}
+let editing = null, queueHtml = "";
+function stopEditing() { if (editing) clearInterval(editing.beat); editing = null; queueHtml = ""; }
+function renderQueue() {
+  const t = current(), q = queueOf(t);
+  $("queue").hidden = !q;
+  if (editing && (editing.address !== t?.address || !q?.items.some((x) => x.id === editing.id && !x.sending))) {
+    // another terminal was picked, or the message is gone: it is not held any longer
+    askQueue(editing.address, { op: "hold", id: editing.id, on: false }).catch(() => {}); stopEditing();
+  }
+  if (!q) { queueHtml = ""; $("queue-items").replaceChildren(); return; }
+  $("queue-count").textContent = T("queue.count", { n: q.items.length });
+  const note = q.error ? (q.error === "unsure" ? T("queue.unsure") : T("queue.failed", { e: q.error })) : T(q.paused ? "queue.paused" : stateOf(t) === "blocked" ? "queue.blocked" : "queue.next");
+  $("queue-note").textContent = $("queue-note").title = note;
+  $("queue").classList.toggle("paused", q.paused);
+  $("queue-pause").textContent = T(q.paused ? "queue.resume" : "queue.pause"); $("queue-pause").hidden = t.state !== "live";
+  // the message being edited keeps its field
+  if (editing) return;
+  const act = (op, icon) => `<button type="button" class="icon-button" data-queue="${op}" title="${esc(T("queue." + op))}" aria-label="${esc(T("queue." + op))}"><svg class="i"><use href="#i-${icon}"/></svg></button>`;
+  const html = q.items.map((x, i) => `<li data-id="${x.id}"${x.sending ? ' class="going"' : ""}><span class="n">${i + 1}</span><span class="p">${esc(x.text)}</span>`
+    + (x.sending ? `<small>${esc(T("t.sending"))}</small>` : `<span class="acts">${t.state === "live" ? act("now", "send") : ""}${act("edit", "edit")}${act("drop", "trash")}</span>`) + `</li>`).join("");
+  if (html !== queueHtml) { queueHtml = html; $("queue-items").innerHTML = html; }
+}
+$("queue-pause").onclick = () => { const t = current(), q = queueOf(t); if (q) act(() => askQueue(t.address, { op: "pause", on: !q.paused })); };
+$("queue-items").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-queue]"), t = current(); if (!b || !t) return;
+  const li = b.closest("li"), id = Number(li.dataset.id), op = b.dataset.queue;
+  if (op === "edit") editQueued(t.address, id, li);
+  else act(() => askQueue(t.address, { op, id }));
+});
+function editQueued(address, id, li) {
+  const item = S.state.queues?.[address]?.items.find((x) => x.id === id); if (!item || editing) return;
+  const hold = (on) => askQueue(address, { op: "hold", id, on });
+  hold(true).catch(() => {});
+  editing = { address, id, beat: setInterval(() => hold(true).catch(() => {}), 60_000) };
+  const field = document.createElement("textarea"); field.value = item.text; field.spellcheck = false;
+  const button = (key, main) => { const x = document.createElement("button"); x.type = "button"; x.className = main ? "btn primary" : "btn"; x.textContent = T(key); return x; };
+  const cancel = button("cancel"), save = button("save", true), row = document.createElement("div"); row.className = "edit-acts"; row.append(cancel, save);
+  li.className = "editing"; li.replaceChildren(field, row);
+  const size = () => { field.style.height = "auto"; field.style.height = Math.min(220, field.scrollHeight) + "px"; }; size();
+  field.focus(); field.setSelectionRange(field.value.length, field.value.length);
+  field.addEventListener("input", size);
+  cancel.onclick = () => { hold(false).catch(() => {}); stopEditing(); renderQueue(); };
+  save.onclick = async () => {
+    const text = field.value.trim(); if (!text) return;
+    if (await act(() => askQueue(address, { op: "edit", id, text })) === undefined) return;
+    const now = S.state.queues?.[address]?.items.find((x) => x.id === id); if (now) now.text = text;
+    if (editing?.id === id) { stopEditing(); renderQueue(); }
+  };
+  field.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") { e.stopPropagation(); cancel.click(); } else if (e.key === "Enter" && sends(e)) { e.preventDefault(); save.click(); }
+  });
+}
 const linesInput = $("lines"), steps = [...document.querySelectorAll(".steps button")];
 let linesTimer = 0;
 function setLines(n, wait = 0) {
@@ -1185,33 +1361,34 @@ function setLines(n, wait = 0) {
   // several clicks in a row ask for the screen once
   clearTimeout(linesTimer); linesTimer = setTimeout(syncLink, wait);
 }
-linesInput.onchange = () => setLines(Number(linesInput.value), 400);
+linesInput.addEventListener("change", () => setLines(Number(linesInput.value), 400));
 for (const b of steps) b.onclick = (e) => { e.preventDefault(); const d = +b.dataset.step; setLines(d > 0 ? Math.floor(S.lines / 100) * 100 + 100 : Math.ceil(S.lines / 100) * 100 - 100, 400); };
 linesInput.value = S.lines; for (const b of steps) b.disabled = b.dataset.step > 0 ? S.lines >= 2000 : S.lines <= 0;
 
 // ---- new agent ----
 function openDialog() {
   const catalog = S.state?.catalog ?? [];
-  $("f-agent").innerHTML = catalog.map((a) => `<option value="${esc(a.bin)}"${a.path ? "" : " disabled"}>${esc(a.name)}${a.path ? "" : esc(T("new.notInstalled"))}</option>`).join("") + `<option value="__custom">${esc(T("new.custom"))}</option>`;
-  const installed = catalog.find((a) => a.path); if (installed) $("f-agent").value = installed.bin;
+  $("f-agent").innerHTML = catalog.map((a) => `<option value="${esc(a.bin)}"${a.path ? "" : " disabled"}>${esc(a.name)}${a.path ? "" : esc(T("new.notInstalled"))}</option>`).join("") + `<option value="__shell">${esc(T("new.shell"))}</option><option value="__custom">${esc(T("new.custom"))}</option>`;
+  const installed = catalog.find((a) => a.path); $("f-agent").value = installed?.bin ?? "__shell";
   const cwds = [...new Set((S.state?.terminals ?? []).map((t) => cwdOf(t)).filter(Boolean))];
   $("cwds").innerHTML = cwds.map((c) => `<option value="${esc(c)}">`).join("");
   const t = current(); if (!$("f-cwd").value) $("f-cwd").value = (t && cwdOf(t)) || cwds[0] || "";
-  $("f-agent").onchange = () => { $("f-cmd-field").hidden = $("f-agent").value !== "__custom"; };
-  $("f-cmd-field").hidden = $("f-agent").value !== "__custom";
+  // a terminal alone has no one to read a first message
+  const fields = () => { const pick = $("f-agent").value; $("f-cmd-field").hidden = pick !== "__custom"; $("f-msg-field").hidden = pick === "__shell"; };
+  $("f-agent").onchange = fields; fields();
   $("dlg").showModal(); $("f-name").focus();
 }
 $("new").onclick = openDialog;
 $("dlg-cancel").onclick = () => $("dlg").close();
 $("dlg-form").onsubmit = async (e) => {
   e.preventDefault();
-  const pick = $("f-agent").value;
+  const pick = $("f-agent").value, shell = pick === "__shell";
   const argv = pick === "__custom" ? $("f-cmd").value.trim().split(/\s+/).filter(Boolean) : [pick];
   if (!argv.length) return toast(T("t.needCmd"), true);
   const cwd = $("f-cwd").value.trim(); if (!cwd) return toast(T("t.needDir"), true);
   $("dlg-ok").disabled = true; $("dlg-ok").textContent = T("new.starting");
   try {
-    const r = await post("/api/run", { argv, cwd, label: $("f-name").value.trim(), message: $("f-msg").value.trim() });
+    const r = await post("/api/run", { ...(shell ? { shell } : { argv }), cwd, label: $("f-name").value.trim(), message: shell ? "" : $("f-msg").value.trim() });
     $("dlg").close(); $("f-msg").value = ""; $("f-name").value = "";
     toast(T("t.started", { a: r.address }));
     const wait = setInterval(() => { if (S.state?.terminals.some((x) => x.address === r.address)) { clearInterval(wait); select(r.address); } }, 150);

@@ -13,9 +13,10 @@
 //! A wrong session does no harm: its answers match nothing on the screen. All of this blocks: it runs on
 //! a thread of its own (main.rs), one reading at a time.
 use serde_json::{json, Value};
-use std::{collections::{HashMap, HashSet}, env, fs, hash::{DefaultHasher, Hash, Hasher}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
+use std::{collections::{HashMap, HashSet}, env, fs, hash::{DefaultHasher, Hash, Hasher}, io::{BufRead, BufReader, Read, Seek, SeekFrom}, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 
-const FIRST_BYTES: u64 = 64 * 1024 * 1024;
+/// how much of a record's end is read; more than one is expected to have, so that its first prompt is there
+const FIRST_BYTES: u64 = 1024 * 1024 * 1024;
 const KEEP: usize = 120;
 /// a terminal's record is looked up again after this long (a /clear or /resume moves it)
 const LOOKUP: Duration = Duration::from_secs(8);
@@ -145,16 +146,19 @@ impl Reader {
         if size != tail.size {
             let mut file = fs::File::open(path)?;
             file.seek(SeekFrom::Start(tail.end))?;
-            let mut data = Vec::with_capacity((size - tail.end) as usize);
-            file.take(size - tail.end).read_to_end(&mut data)?;
-            tail.size = size;
-            // up to the last whole line; a first line cut in two is no JSON and drops out
-            if let Some(last) = data.iter().rposition(|b| *b == b'\n') {
-                tail.end += last as u64 + 1;
-                for line in data[..last].split(|b| *b == b'\n') { from_line(agent, line, tail) }
-                let over = tail.messages.len().saturating_sub(KEEP);
-                tail.messages.drain(..over);
+            // line by line: a record full of pictures is tens of megabytes, and none of it needs to be held
+            let (mut rest, mut line) = (BufReader::with_capacity(256 * 1024, file.take(size - tail.end)), Vec::new());
+            loop {
+                line.clear();
+                let n = rest.read_until(b'\n', &mut line)?;
+                // a last line still being written is read when it is whole; a first line cut in two is no JSON and drops out
+                if line.last() != Some(&b'\n') { break }
+                tail.end += n as u64;
+                from_line(agent, &line[..n - 1], tail);
             }
+            tail.size = size;
+            let over = tail.messages.len().saturating_sub(KEEP);
+            tail.messages.drain(..over);
         }
         Ok(tail)
     }
@@ -247,12 +251,28 @@ impl Reader {
 fn typed(text: &str) -> Option<String> {
     let mut text = text.to_owned();
     while let (Some(a), Some(b)) = (text.find("<system-reminder>"), text.find("</system-reminder>")) { if b < a { break } text.replace_range(a..b + "</system-reminder>".len(), "") }
+    unwrap_pasted(&mut text);
     let tag = |name: &str| text.split_once(&format!("<{name}>")).and_then(|(_, rest)| rest.split_once(&format!("</{name}>"))).map(|(inside, _)| inside.trim().to_owned());
     let text = text.trim();
     if text.starts_with("<command-") { return tag("command-name").map(|name| format!("{name} {}", tag("command-args").unwrap_or_default()).trim().to_owned()) }
     if text.starts_with("<bash-input>") { return tag("bash-input").map(|run| format!("! {run}")) }
     if ["<local-command-", "<bash-std", "<task-notification>", "[Request interrupted", "Tool loaded."].iter().any(|p| text.starts_with(p)) { return None }
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Claude Code records text that was pasted (every message of several lines hc sends) between two lines of its own:
+/// `<pasted_content id="e2cb">`, `</pasted_content id="e2cb">`. The screen shows the message without them.
+fn unwrap_pasted(text: &mut String) {
+    let mut from = 0;
+    while let Some(a) = text[from..].find("<pasted_content id=\"").map(|i| i + from) {
+        let own_line = |a: usize, b: usize| (a == 0 || text.as_bytes()[a - 1] == b'\n') && (b == text.len() || text.as_bytes()[b] == b'\n');
+        let Some(open) = text[a..].find('>').map(|i| a + i + 1) else { return };
+        let close = format!("</{}", &text[a + 1..open]);
+        let end = text[open..].find(&close).map(|i| i + open).filter(|&z| own_line(a, open) && own_line(z, z + close.len()));
+        let Some(z) = end else { from = open; continue };
+        let inside = text[open..z].trim_matches('\n').to_owned();
+        text.replace_range(a..z + close.len(), &inside); from = a + inside.len();
+    }
 }
 
 /// Antigravity's number of a step
@@ -328,6 +348,13 @@ mod tests {
     use super::*;
     fn read(agent: &str, lines: &[Value]) -> Tail { let mut t = Tail::default(); for l in lines { from_line(agent, l.to_string().as_bytes(), &mut t) } t }
     #[test]
+    fn pasted_text_is_the_message() {
+        assert_eq!(typed("\n\n<pasted_content id=\"e2cb\">\none\n2. two\n</pasted_content id=\"e2cb\">\n").unwrap(), "one\n2. two");
+        assert_eq!(typed("look:\n<pasted_content id=\"a\">\nx\n</pasted_content id=\"a\">\nand\n<pasted_content id=\"b\">\ny\n</pasted_content id=\"b\">").unwrap(), "look:\nx\nand\ny");
+        // one that is talked about stays
+        for said in ["why <pasted_content id=\"a\">x</pasted_content id=\"a\"> twice", "<pasted_content id=\"a\">\nx"] { assert_eq!(typed(said).unwrap(), said) }
+    }
+    #[test]
     fn claude_turns_are_what_a_person_typed() {
         let user = |text: &str| json!({ "type": "user", "message": { "content": text } });
         let t = read("claude", &[
@@ -368,5 +395,20 @@ mod tests {
         let m = |role: &str, kind: &str, text: &str| json!({ "type": "response_item", "payload": { "type": "message", "role": role, "content": [{ "type": kind, "text": text }] } });
         let t = read("codex", &[m("user", "input_text", "<environment_context>"), m("user", "input_text", "go"), m("assistant", "output_text", "done")]);
         assert_eq!(t.turns.len(), 1); assert_eq!(t.turns[0].user, "go");
+    }
+
+    #[test]
+    fn a_record_is_read_as_it_grows() {
+        let path = env::temp_dir().join(format!("samaritan-test-{}.jsonl", std::process::id()));
+        let line = |v: Value| format!("{v}\n");
+        let (ask, said) = (line(json!({ "type": "user", "uuid": "1", "message": { "content": "ask" } })), line(json!({ "type": "assistant", "uuid": "2", "message": { "content": [{ "type": "text", "text": "said" }] } })));
+        let mut reader = Reader::new();
+        // the second line is only half written at first
+        fs::write(&path, format!("{ask}{}", &said[..20])).unwrap();
+        assert_eq!(reader.read_file("claude", &path).unwrap().messages.len(), 0);
+        fs::write(&path, format!("{ask}{said}")).unwrap();
+        let tail = reader.read_file("claude", &path).unwrap();
+        assert_eq!((tail.turns.len(), tail.turns[0].user.as_str(), tail.messages.as_slice()), (1, "ask", &["said".to_owned()][..]));
+        fs::remove_file(&path).unwrap();
     }
 }
